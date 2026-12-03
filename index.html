@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta name="theme-color" content="#f3f4f6">
+        <title>Pose tracking</title>
+        <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=">
+    </head>
+    <body>
+        <div class="shell">
+            <main>
+                <div class="workspace">
+                    <section class="camera-panel card" aria-label="Camera and pose detection">
+                        <header class="panel-heading">
+                            <div class="source"><h2>Video source</h2><span id="source-label" class="muted">Camera off</span></div>
+                            <div class="actions">
+                                <button id="camera" class="button primary" type="button">Start camera</button>
+                                <label class="upload button">
+                                    Load video
+                                    <input id="file" type="file" accept="video/*,.mov" aria-label="Load local video">
+                                </label>
+                                <button id="restart" class="button" type="button" disabled>Restart clip</button>
+                                <button id="preview" class="button" type="button">Preview effect</button>
+                            </div>
+                        </header>
+                        <p id="alert" class="alert" role="status" hidden></p>
+                        <div id="stage" class="stage">
+                            <video id="video" playsinline muted aria-label="Live camera or local video"></video>
+                            <p id="standby" class="standby">No video source</p>
+                            <canvas id="overlay" aria-label="Effect and performer overlay. Use the Performer controls to select a person by keyboard."></canvas>
+                            <div class="stage-top">
+                                <span id="badge" class="badge"><i></i><span id="phase">STANDBY</span></span>
+                                <span id="source-size" class="source-size"></span>
+                            </div>
+                            <div class="stage-bottom">
+                                <div class="live-hint" id="hint" hidden></div>
+                                <div class="progress" aria-hidden="true"><i id="hold-progress"></i></div>
+                            </div>
+                        </div>
+                        <div class="metrics" aria-label="Live tracking metrics">
+                            <div><span>Pose samples / s</span><strong id="fps">—</strong></div>
+                            <div><span>Inference p95</span><strong id="p95">—</strong></div>
+                            <div><span>Verified hold</span><strong id="hold-metric">—</strong></div>
+                            <div><span>Activations</span><strong id="activations">0</strong></div>
+                        </div>
+                        <details id="pose-checks" class="guide">
+                            <summary>Pose checks</summary>
+                            <p id="check-waiting" class="check-waiting">Start tracking to see pose checks.</p>
+                            <table id="check-table" class="check-table" hidden>
+                                <thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col">Evidence</th></tr></thead>
+                                <tbody>
+                                    <tr><th scope="row">Feet</th><td id="check-feet"></td><td id="measure-feet"></td></tr>
+                                    <tr><th scope="row">Crouch</th><td id="check-crouch"></td><td id="measure-crouch"></td></tr>
+                                    <tr><th scope="row">Arms</th><td id="check-arms"></td><td>One wrist high, the other near the waist</td></tr>
+                                    <tr><th scope="row">Rule score</th><td id="check-score"></td><td id="measure-score"></td></tr>
+                                    <tr><th scope="row">Hold</th><td id="check-hold"></td><td id="measure-hold"></td></tr>
+                                </tbody>
+                            </table>
+                            <p class="check-note">Feet also check alignment. Crouch also checks knee bend unless the hip drop is deep enough.</p>
+                        </details>
+                        <details class="guide">
+                            <summary>How to trigger it</summary>
+                            <ol>
+                                <li>Stand upright with your arms relaxed to calibrate.</li>
+                                <li>Widen your feet, bend your knees, and reach one palm toward the camera. Keep the other hand near your waist.</li>
+                                <li>Hold briefly to activate. Stand up and lower both hands before repeating.</li>
+                            </ol>
+                        </details>
+                    </section>
+
+                    <aside class="controls" aria-label="Settings">
+                        <section class="card settings">
+                            <div class="section-heading">
+                                <h2>Tracking</h2>
+                                <button id="tracking" class="button primary" type="button" disabled>Start tracking</button>
+                            </div>
+                            <div class="choices">
+                                <fieldset>
+                                    <legend>Pose model</legend>
+                                    <div class="models">
+                                        <label><input type="radio" name="model" value="lite" checked> Lite</label>
+                                        <label><input type="radio" name="model" value="full"> Full</label>
+                                    </div>
+                                </fieldset>
+                                <label class="field">Compute
+                                    <select id="engine" aria-label="Compute engine">
+                                        <option value="CPU" selected>CPU</option>
+                                        <option value="GPU">GPU</option>
+                                    </select>
+                                </label>
+                                <label class="field">People to detect
+                                    <select id="people">
+                                        <option value="1">1 person</option>
+                                        <option value="2" selected>2 people</option>
+                                        <option value="3">3 people</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <label class="toggle"><input id="landmarks" type="checkbox"> Show landmarks</label>
+                            <div class="subject">
+                                <div class="section-heading"><h3>Performer</h3><button id="reset-lock" class="button small" type="button" disabled>Reset lock</button></div>
+                                <p id="subject-text" class="muted">Enable tracking to select a performer.</p>
+                                <div id="people-list" class="people-list" aria-label="Detected performers"></div>
+                            </div>
+                        </section>
+
+                        <section class="card settings">
+                            <h2>Pose &amp; effect</h2>
+                            <label class="toggle"><input id="mirror" type="checkbox" checked> Mirror preview</label>
+                            <label class="toggle"><input id="sound" type="checkbox"> Sound</label>
+                            <label class="toggle"><input id="reduced" type="checkbox"> Reduced motion</label>
+                            <details class="tuning">
+                                <summary>Tune pose detection</summary>
+                                <div class="slider">
+                                    <label for="hold">Pose hold <output id="hold-value" for="hold">240 ms</output></label>
+                                    <input id="hold" type="range" min="140" max="600" step="20" value="240">
+                                </div>
+                                <div class="slider">
+                                    <label for="sensitivity">Detection tolerance <output id="sensitivity-value" for="sensitivity">50%</output></label>
+                                    <input id="sensitivity" type="range" min="0" max="100" step="5" value="50">
+                                </div>
+                            </details>
+                        </section>
+
+                        <section class="card settings benchmark">
+                            <div class="section-heading"><h2>Model benchmark</h2><button id="compare" class="button small" type="button" disabled>Compare</button></div>
+                            <p id="benchmark-status" class="muted" role="status">Compare Lite and Full on the same video frames.</p>
+                            <div id="benchmark-result"></div>
+                        </section>
+                    </aside>
+                </div>
+            </main>
+        </div>
+        <script type="module" src="/src/main.ts"></script>
+    </body>
+</html>
